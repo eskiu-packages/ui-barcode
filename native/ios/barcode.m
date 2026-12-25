@@ -33,20 +33,36 @@ int barcode_native_supported(void) {
 @property(nonatomic) CFAbsoluteTime lastTime;
 @end
 
+// Sessions start and stop here, one after the other: on a concurrent queue a stop could run
+// before the start it follows, and leave the camera on.
+static dispatch_queue_t sessionQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("org.eskiu.barcode", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
 @implementation EskiuBarcodeView
 + (Class)layerClass { return AVCaptureVideoPreviewLayer.class; }
+
+// Whether `name` is one of the formats asked for ("qr, aztec").
+- (BOOL)wants:(NSString *)name {
+    for (NSString *part in [self.formats componentsSeparatedByString:@","])
+        if ([[part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] isEqualToString:name]) return YES;
+    return NO;
+}
 
 - (NSArray<AVMetadataObjectType> *)wantedTypes {
     NSArray *available = self.output.availableMetadataObjectTypes;
     NSMutableArray *types = [NSMutableArray new];
     BOOL all = self.formats.length == 0 || [self.formats isEqualToString:@"all"];
     for (NSString *name in formatTypes()) {
-        if (!all && ![[self.formats componentsSeparatedByString:@","] containsObject:name]) continue;
+        if (!all && ![self wants:name]) continue;
         AVMetadataObjectType type = formatTypes()[name];
         if ([available containsObject:type]) [types addObject:type];
     }
     // UPC-A reads as an EAN-13 with a leading 0.
-    if (!all && [[self.formats componentsSeparatedByString:@","] containsObject:@"upca"] &&
+    if (!all && [self wants:@"upca"] &&
         [available containsObject:AVMetadataObjectTypeEAN13Code] && ![types containsObject:AVMetadataObjectTypeEAN13Code])
         [types addObject:AVMetadataObjectTypeEAN13Code];
     return types;
@@ -70,14 +86,14 @@ int barcode_native_supported(void) {
     AVCaptureVideoPreviewLayer *preview = (AVCaptureVideoPreviewLayer *)self.layer;
     preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
     preview.session = session;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [session startRunning]; });
+    dispatch_async(sessionQueue(), ^{ [session startRunning]; });
 }
 
 - (void)stop {
     AVCaptureSession *session = self.session;
     self.session = nil;
     self.output = nil;
-    if (session) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [session stopRunning]; });
+    if (session) dispatch_async(sessionQueue(), ^{ [session stopRunning]; });
 }
 
 - (void)didMoveToWindow {
@@ -109,10 +125,10 @@ int barcode_native_supported(void) {
         NSString *format = [formatTypes() allKeysForObject:object.type].firstObject ?: @"unknown";
         // An EAN-13 starting with 0 is a UPC-A when that is what was asked for.
         if ([format isEqualToString:@"ean13"] && [value hasPrefix:@"0"] &&
-            [[self.formats componentsSeparatedByString:@","] containsObject:@"upca"]) {
+            [self wants:@"upca"]) {
             format = @"upca";
             value = [value substringFromIndex:1];
-        }
+        } else if ([format isEqualToString:@"ean13"] && [self wants:@"upca"] && ![self wants:@"ean13"]) continue;
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         if ([value isEqualToString:self.lastValue] && now - self.lastTime < 1.5) { self.lastTime = now; continue; }
         self.lastValue = value;

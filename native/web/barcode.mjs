@@ -17,7 +17,7 @@ export function setup(ui) {
       let stream = null, timer = 0, detector = null, scanning = true, formats = 'all', disposed = false;
       let last = '', lastTime = 0;
       const makeDetector = () => {
-        const wanted = formats === 'all' ? Object.values(names) : formats.split(',').map(f => names[f]).filter(Boolean);
+        const wanted = formats === 'all' ? Object.values(names) : formats.split(',').map(f => names[f.trim()]).filter(Boolean);
         try { detector = new window.BarcodeDetector({formats: wanted}); } catch (e) { detector = null; }
       };
       const scan = async () => {

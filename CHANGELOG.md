@@ -4,6 +4,16 @@ All notable changes to barcode are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Android: a scanner view that moves to another place in the tree goes on scanning; leaving while
+  the camera opens no longer leaves it on.
+- iOS: the camera starts and stops in order, so a quick stop turns it off; `"upca"` alone no longer
+  reports EAN-13 codes.
+- Formats may have spaces after the commas (`"qr, aztec"`) on every platform.
+
 ## [0.1.6] - 2026-12-24
 
 ### Changed

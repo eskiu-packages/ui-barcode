@@ -47,6 +47,12 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
     }
 
     private final UiActivity.ViewEvents events;
+    // The camera opens and closes on the main thread; openCamera answers later. `opening` is
+    // the turn it will answer (-1 for none); `turn` counts the closes, so an answer to an open that was closed since is known;
+    // `wanted` whether the camera should be on, to open again after such an answer.
+    private int opening = -1;
+    private boolean wanted;
+    private volatile int turn;
     private CameraDevice device;
     private CameraCaptureSession session;
     private ImageReader frames;
@@ -57,7 +63,10 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
     private BarcodeScanner scanner;
     private String formats = "all";
     private volatile boolean scanning = true;
-    private volatile boolean busy;
+    // Whether the scanner reads an image; it and `frames` are set under `lock`, since closing
+    // a reader frees the image being read.
+    private boolean busy;
+    private final Object lock = new Object();
     private String lastValue = "";
     private long lastTime;
 
@@ -75,7 +84,7 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
                 if (name.equals("scanning")) scanner.scanning = !value.equals("0");
                 else if (name.equals("formats")) {
                     String next = value.isEmpty() ? "all" : value;
-                    if (!next.equals(scanner.formats)) { scanner.formats = next; scanner.makeScanner(); }
+                    if (!next.equals(scanner.formats)) { scanner.formats = next; if (scanner.scanner != null) scanner.makeScanner(); }
                 }
             }
         });
@@ -108,6 +117,12 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
 
     private void emit(String name, String payload) { post(() -> events.emit(name, payload)); }
 
+    // Moved to another place in the tree (detached, then attached): a scanner again.
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (scanner == null) makeScanner();
+    }
+
     @Override protected void onDetachedFromWindow() {
         close();
         if (scanner != null) { scanner.close(); scanner = null; }
@@ -133,6 +148,8 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
     @SuppressLint("MissingPermission")
     private void open() {
         if (thread != null) return;
+        wanted = true;
+        if (opening >= 0) return;
         if (getContext().checkSelfPermission(Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
         CameraManager manager = (CameraManager)getContext().getSystemService(Context.CAMERA_SERVICE);
         try {
@@ -155,14 +172,37 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
             handler = new Handler(thread.getLooper());
             frames = ImageReader.newInstance(scan.getWidth(), scan.getHeight(), ImageFormat.YUV_420_888, 2);
             frames.setOnImageAvailableListener(this::frameReady, handler);
+            int mine = turn;
+            opening = mine;
             manager.openCamera(chosen, new CameraDevice.StateCallback() {
-                @Override public void onOpened(CameraDevice opened) { device = opened; startPreview(); }
-                @Override public void onDisconnected(CameraDevice gone) { gone.close(); device = null; }
-                @Override public void onError(CameraDevice failed, int error) { failed.close(); device = null; emit("unavailable", ""); }
-            }, handler);
+                @Override public void onOpened(CameraDevice opened) {
+                    if (gone(opened, mine)) return;
+                    device = opened;
+                    handler.post(() -> startPreview(opened, mine));
+                }
+                @Override public void onDisconnected(CameraDevice lost) { if (!gone(lost, mine)) { lost.close(); close(); } }
+                @Override public void onError(CameraDevice failed, int error) {
+                    if (gone(failed, mine)) return;
+                    failed.close();
+                    close();
+                    emit("unavailable", "");
+                }
+            }, new Handler(android.os.Looper.getMainLooper()));
         } catch (CameraAccessException | RuntimeException error) {
+            opening = -1;
+            close();
             emit("unavailable", "");
         }
+    }
+
+    // The camera answered: whether the open it answers was closed meanwhile. That camera is
+    // closed, and opened again when it is wanted (with what changed since).
+    private boolean gone(CameraDevice camera, int mine) {
+        if (opening == mine) opening = -1;
+        if (mine == turn) return false;
+        camera.close();
+        if (wanted && thread == null) open();
+        return true;
     }
 
     // The largest size whose longer side is at most `limit`.
@@ -176,28 +216,32 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
         return best;
     }
 
-    private void startPreview() {
+    // On the camera's thread, as the system takes a while to configure the streams.
+    private void startPreview(CameraDevice opened, int mine) {
         try {
             SurfaceTexture texture = getSurfaceTexture();
-            if (texture == null || device == null) return;
+            ImageReader reader = frames;
+            if (texture == null || reader == null || mine != turn) return;
             texture.setDefaultBufferSize(preview.getWidth(), preview.getHeight());
             Surface surface = new Surface(texture);
-            CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+            CaptureRequest.Builder request = opened.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             request.addTarget(surface);
-            request.addTarget(frames.getSurface());
-            device.createCaptureSession(Arrays.asList(surface, frames.getSurface()), new CameraCaptureSession.StateCallback() {
+            request.addTarget(reader.getSurface());
+            java.util.List<Surface> targets = Arrays.asList(surface, reader.getSurface());
+            opened.createCaptureSession(targets, new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession configured) {
-                    session = configured;
+                    if (mine != turn) return;
                     try {
                         request.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
                         configured.setRepeatingRequest(request.build(), null, handler);
-                    } catch (CameraAccessException | IllegalStateException error) { /* closed meanwhile */ }
-                    post(BarcodeView.this::crop);
+                    } catch (CameraAccessException | RuntimeException error) { return; /* closed meanwhile */ }
+                    session = configured;
+                    crop();
                 }
-                @Override public void onConfigureFailed(CameraCaptureSession failed) { emit("unavailable", ""); }
-            }, handler);
-        } catch (CameraAccessException | IllegalStateException error) {
-            emit("unavailable", "");
+                @Override public void onConfigureFailed(CameraCaptureSession failed) { if (mine == turn) emit("unavailable", ""); }
+            }, new Handler(android.os.Looper.getMainLooper()));
+        } catch (CameraAccessException | RuntimeException error) {
+            if (mine == turn) emit("unavailable", "");
         }
     }
 
@@ -216,11 +260,15 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
 
     // One frame at a time goes to the scanner; frames that come while it works are dropped.
     private void frameReady(ImageReader reader) {
-        Image image = reader.acquireLatestImage();
-        if (image == null) return;
+        Image image;
         BarcodeScanner current = scanner;
-        if (!scanning || busy || current == null) { image.close(); return; }
-        busy = true;
+        synchronized (lock) {
+            if (frames != reader) return;
+            image = reader.acquireLatestImage();
+            if (image == null) return;
+            if (!scanning || busy || current == null) { image.close(); return; }
+            busy = true;
+        }
         current.process(InputImage.fromMediaImage(image, sensorOrientation))
             .addOnSuccessListener(codes -> {
                 for (Barcode code : codes) {
@@ -233,7 +281,13 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
                     emit("code", formatName(code.getFormat()) + " " + value);
                 }
             })
-            .addOnCompleteListener(task -> { image.close(); busy = false; });
+            .addOnCompleteListener(task -> {
+                image.close();
+                synchronized (lock) {
+                    busy = false;
+                    if (frames != reader) reader.close();
+                }
+            });
     }
 
     private static String formatName(int format) {
@@ -242,9 +296,15 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
     }
 
     private void close() {
+        wanted = false;
+        turn++;
         if (session != null) { session.close(); session = null; }
         if (device != null) { device.close(); device = null; }
-        if (frames != null) { frames.close(); frames = null; }
+        synchronized (lock) {
+            // While an image is being read, its reader closes when that ends.
+            if (frames != null && !busy) frames.close();
+            frames = null;
+        }
         if (thread != null) { thread.quitSafely(); thread = null; }
     }
 }
