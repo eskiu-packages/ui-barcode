@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-25
+
+### Changed
+
+- Depends on ui 0.9.0.
+
 ### Fixed
 
 - Android: a scanner view that moves to another place in the tree goes on scanning; leaving while
@@ -14,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reports EAN-13 codes.
 - Formats may have spaces after the commas (`"qr, aztec"`) on every platform.
 
-## [0.1.6] - 2026-12-24
+## [0.1.6]
 
 ### Changed
 
