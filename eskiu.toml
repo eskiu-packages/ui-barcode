@@ -3,4 +3,4 @@ name = "barcode"
 version = "0.1.7"
 
 [deps]
-ui = { git = "https://github.com/eskiu-packages/ui", rev = "v0.8.1" }
+ui = { git = "https://github.com/eskiu-packages/ui", rev = "v0.9.0" }
