@@ -6,6 +6,12 @@ frameworks = ["AVFoundation"]
 [ios.plist]
 NSCameraUsageDescription = "Scans codes"
 
+[macos]
+frameworks = ["AVFoundation", "CoreMedia", "CoreVideo", "Vision"]
+
+[macos.plist]
+NSCameraUsageDescription = "Scans codes"
+
 [android]
 permissions = ["android.permission.CAMERA"]
 dependencies = ["com.google.mlkit:barcode-scanning:17.3.0"]

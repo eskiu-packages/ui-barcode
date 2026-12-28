@@ -1,9 +1,9 @@
 // <barcode>: codes read live from the camera, for apps on eskiu-packages/ui. A BarcodeScanner
 // shows the camera filling its box and hands each code it reads to its handler: the system's
-// own detector on iOS (AVFoundation), ML Kit's on Android (bundled, no network), the browser's
-// BarcodeDetector on the web. Browsers without it, devices without a camera and the desktop
-// have no scanner: barcode_supported() says so before one is mounted, and a scanner mounted
-// there reports ScanUnavailable.
+// own detector on iOS (AVFoundation) and macOS (Vision), ML Kit's on Android (bundled, no network),
+// the browser's BarcodeDetector on the web. Browsers without it, devices without a camera, Linux
+// and Windows have no scanner: barcode_supported() says so before one is mounted, and a scanner
+// mounted there reports ScanUnavailable.
 //
 //     BarcodeScanner(Style{grow: 1}, "qr", scanning.get(), void(Barcode code) {
 //         if (code.status == ScanCode) { scanned.set(code.value); scanning.set(false); }
@@ -23,17 +23,17 @@ struct Barcode { int status; string format; string value; }
 // upca, upce, code128, code39, code93, itf, codabar ("" or "all": every one).
 const string kBarcodeAll = "all";
 
-// The platform's side of barcode_supported (native/ios, native/android, native/web): 1 when
-// the device has a back camera the scanner can read (iOS and Android) or the browser has
-// BarcodeDetector and a camera API (the web).
+// The platform's side of barcode_supported (native/ios, native/android, native/macos, native/web):
+// 1 when the device has a back camera the scanner can read (iOS and Android), the Mac has a
+// camera, or the browser has BarcodeDetector and a camera API (the web).
 extern int barcode_native_supported();
 
 // Whether a BarcodeScanner can read codes here, known before mounting one: false on a device
 // without a camera (a simulator), in a browser without BarcodeDetector (Firefox, desktop
-// Safari) and on the desktop; a scanner mounted there only reports ScanUnavailable. True does
+// Safari), on Linux and on Windows; a scanner mounted there only reports ScanUnavailable. True does
 // not mean the user allowed the camera: that is asked when the first scanner mounts.
 bool barcode_supported() {
-#if defined(__ANDROID__) || defined(TARGET_OS_IOS) || defined(__wasm__)
+#if defined(__ANDROID__) || defined(TARGET_OS_IOS) || defined(__wasm__) || defined(__APPLE__)
     return barcode_native_supported() != 0;
 #else
     return false;
@@ -60,7 +60,7 @@ void barcode_release_handler(escaping fn(Barcode)->void handler) { free_closure(
 // away).
 struct BarcodeHandler { fn(Barcode)->void handler; }
 
-// The back camera, live, filling the box the layout gives it (cropped to it), reading the
+// The back camera (a Mac's default one), live, filling the box the layout gives it (cropped to it), reading the
 // codes of `formats` while `scanning`. `on_code` gets each code read (the same code again only
 // after a second and a half), or ScanDenied / ScanUnavailable when the camera cannot be shown.
 // The first one mounted asks for the camera permission.

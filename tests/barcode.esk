@@ -15,6 +15,9 @@ void check(bool ok, string what) {
     }
 }
 
+// The desktop's native side, where barcode_supported asks it (macOS): no camera here.
+int barcode_native_supported() { return 0; }
+
 *Signal<bool> scanning;
 List<String> named;
 
@@ -68,8 +71,8 @@ int main() {
     bool off = false;
     for (i in 0..named.size) { if (String_eq_cstr(&named.data[i], "scanning=0") == 1) off = true; }
     check(off, "pausing tells the scanner");
-    // The desktop has no scanner, and says so before one is mounted.
-    check(!barcode_supported(), "no scanner on the desktop");
+    // Without a camera there is no scanner, and it is said before one is mounted.
+    check(!barcode_supported(), "no scanner without a camera");
     ui_shutdown();
     for (i in 0..named.size) { String_free(&named.data[i]); }
     named.free();
