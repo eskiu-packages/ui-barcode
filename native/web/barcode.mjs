@@ -15,7 +15,7 @@ export function setup(ui) {
       video.playsInline = true;
       Object.assign(video.style, {width: '100%', height: '100%', objectFit: 'cover', background: '#000'});
       let stream = null, timer = 0, detector = null, scanning = true, formats = 'all', disposed = false;
-      let last = '', lastTime = 0;
+      const seen = new Map();   // when each code was last seen
       const makeDetector = () => {
         const wanted = formats === 'all' ? Object.values(names) : formats.split(',').map(f => names[f.trim()]).filter(Boolean);
         try { detector = new window.BarcodeDetector({formats: wanted}); } catch (e) { detector = null; }
@@ -26,10 +26,9 @@ export function setup(ui) {
         try { codes = await detector.detect(video); } catch (e) { return; }
         for (const code of codes) {
           const now = performance.now();
-          if (code.rawValue === last && now - lastTime < 1500) { lastTime = now; continue; }
-          last = code.rawValue;
-          lastTime = now;
-          emit('code', `${formatOf(code.format)} ${code.rawValue}`);
+          const found = `${formatOf(code.format)} ${code.rawValue}`, last = seen.get(found);
+          seen.set(found, now);
+          if (last === undefined || now - last >= 1500) emit('code', found);
         }
       };
       if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {

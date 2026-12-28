@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- macOS: a `BarcodeScanner` reads codes from the Mac's camera, with the system's own detector.
+
+### Fixed
+
+- Two codes in front of the camera at once are one call each; every frame reported both again.
+
 ## [0.1.7] - 2026-12-25
 
 ### Changed

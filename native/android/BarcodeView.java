@@ -67,8 +67,8 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
     // a reader frees the image being read.
     private boolean busy;
     private final Object lock = new Object();
-    private String lastValue = "";
-    private long lastTime;
+    // When each code was last seen.
+    private final java.util.HashMap<String, Long> seen = new java.util.HashMap<>();
 
     // barcode_supported (barcode.c): the device has a camera. ML Kit's scanner is bundled.
     public static boolean supported() {
@@ -275,10 +275,9 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
                     String value = code.getRawValue();
                     if (value == null || !scanning) continue;
                     long now = SystemClock.elapsedRealtime();
-                    if (value.equals(lastValue) && now - lastTime < 1500) { lastTime = now; continue; }
-                    lastValue = value;
-                    lastTime = now;
-                    emit("code", formatName(code.getFormat()) + " " + value);
+                    String found = formatName(code.getFormat()) + " " + value;
+                    Long last = seen.put(found, now);
+                    if (last == null || now - last >= 1500) emit("code", found);
                 }
             })
             .addOnCompleteListener(task -> {

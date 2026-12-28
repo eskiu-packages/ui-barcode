@@ -29,8 +29,8 @@ int barcode_native_supported(void) {
 @property(nonatomic, strong) AVCaptureMetadataOutput *output;
 @property(nonatomic, copy) NSString *formats;
 @property(nonatomic) BOOL scanning;
-@property(nonatomic, copy) NSString *lastValue;
-@property(nonatomic) CFAbsoluteTime lastTime;
+// When each code was last seen.
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *seen;
 @end
 
 // Sessions start and stop here, one after the other: on a concurrent queue a stop could run
@@ -130,10 +130,10 @@ static dispatch_queue_t sessionQueue(void) {
             value = [value substringFromIndex:1];
         } else if ([format isEqualToString:@"ean13"] && [self wants:@"upca"] && ![self wants:@"ean13"]) continue;
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-        if ([value isEqualToString:self.lastValue] && now - self.lastTime < 1.5) { self.lastTime = now; continue; }
-        self.lastValue = value;
-        self.lastTime = now;
-        self.emit(@"code", [NSString stringWithFormat:@"%@ %@", format, value]);
+        NSString *code = [NSString stringWithFormat:@"%@ %@", format, value];
+        NSNumber *last = self.seen[code];
+        self.seen[code] = @(now);
+        if (!last || now - last.doubleValue >= 1.5) self.emit(@"code", code);
     }
 }
 @end
@@ -145,6 +145,7 @@ UI_NATIVE_SETUP(barcode) {
         view.emit = emit;
         view.formats = @"all";
         view.scanning = YES;
+        view.seen = [NSMutableDictionary new];
         return view;
     }, ^(UIView *view, NSString *name, NSString *value) {
         EskiuBarcodeView *scanner = (EskiuBarcodeView *)view;
