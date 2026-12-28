@@ -24,6 +24,7 @@ export function setup(ui) {
         if (!scanning || !detector || video.readyState < 2) return;
         let codes = [];
         try { codes = await detector.detect(video); } catch (e) { return; }
+        if (seen.size > 200) for (const [key, when] of seen) if (performance.now() - when >= 1500) seen.delete(key);
         for (const code of codes) {
           const now = performance.now();
           const found = `${formatOf(code.format)} ${code.rawValue}`, last = seen.get(found);

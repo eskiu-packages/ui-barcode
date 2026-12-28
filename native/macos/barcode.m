@@ -75,6 +75,16 @@ static dispatch_queue_t frameQueue(void) {
     return queue;
 }
 
+// Codes not seen for a while are forgotten, so the map does not grow for as long as it scans.
+static void forgetOld(NSMutableDictionary<NSString *, NSNumber *> *seen) {
+    if (seen.count <= 200) return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    [seen removeObjectsForKeys:[seen keysOfEntriesPassingTest:^BOOL(NSString *code, NSNumber *last, BOOL *stop) {
+        (void)code; (void)stop;
+        return now - last.doubleValue >= 1.5;
+    }].allObjects];
+}
+
 @interface EskiuBarcodeView : NSView <AVCaptureVideoDataOutputSampleBufferDelegate>
 @property(nonatomic, copy) UiViewEmit emit;
 @property(nonatomic, strong) AVCaptureSession *session;
@@ -101,8 +111,38 @@ static dispatch_queue_t frameQueue(void) {
         self.formats = @"all";
         self.scanning = YES;
         self.seen = [NSMutableDictionary new];
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserver:self selector:@selector(cameraFailed:) name:AVCaptureSessionRuntimeErrorNotification object:nil];
+        [center addObserver:self selector:@selector(cameraGone:) name:AVCaptureDeviceWasDisconnectedNotification object:nil];
+        [center addObserver:self selector:@selector(cameraCame:) name:AVCaptureDeviceWasConnectedNotification object:nil];
     }
     return self;
+}
+
+// The session ended by itself, or its camera was unplugged: another one if there is, else
+// unavailable until one is plugged in.
+- (void)cameraFailed:(NSNotification *)note {
+    AVCaptureSession *session = note.object;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.session || session != self.session) return;
+        [self stop];
+        self.emit(@"unavailable", @"");
+    });
+}
+
+- (void)cameraGone:(NSNotification *)note {
+    AVCaptureDevice *device = note.object;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        AVCaptureDeviceInput *input = (AVCaptureDeviceInput *)self.session.inputs.firstObject;
+        if (!input || ![input.device.uniqueID isEqualToString:device.uniqueID]) return;
+        [self stop];
+        if (self.window) [self open];
+    });
+}
+
+- (void)cameraCame:(NSNotification *)note {
+    (void)note;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (self.window && !self.session) [self open]; });
 }
 
 - (void)start {
@@ -163,6 +203,7 @@ static dispatch_queue_t frameQueue(void) {
 }
 
 - (void)found:(NSArray<NSString *> *)codes {
+    forgetOld(self.seen);
     for (NSString *code in codes) {
         if (!self.scanning || !self.session) return;
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();

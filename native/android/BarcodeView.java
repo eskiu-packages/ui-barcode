@@ -58,6 +58,8 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
     private ImageReader frames;
     private Size preview;
     private int sensorOrientation;
+    // The screen's rotation in degrees when the preview was placed (crop).
+    private volatile int display;
     private HandlerThread thread;
     private Handler handler;
     private BarcodeScanner scanner;
@@ -143,7 +145,10 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { crop(); }
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) { close(); return true; }
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
+    // Turned from one side to the other the view keeps its size, so nothing else tells.
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+        if (getDisplay() != null && getDisplay().getRotation() * 90 != display) crop();
+    }
 
     @SuppressLint("MissingPermission")
     private void open() {
@@ -252,9 +257,12 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
         boolean turned = sensorOrientation % 180 != 0;
         float bufferWidth = turned ? preview.getHeight() : preview.getWidth();
         float bufferHeight = turned ? preview.getWidth() : preview.getHeight();
-        float cover = Math.max(getWidth() / bufferWidth, getHeight() / bufferHeight);
+        display = getDisplay() == null ? 0 : getDisplay().getRotation() * 90;
+        boolean side = display % 180 != 0;
+        float cover = Math.max(getWidth() / (side ? bufferHeight : bufferWidth), getHeight() / (side ? bufferWidth : bufferHeight));
         Matrix matrix = new Matrix();
         matrix.setScale(bufferWidth * cover / getWidth(), bufferHeight * cover / getHeight(), getWidth() / 2f, getHeight() / 2f);
+        matrix.postRotate(-display, getWidth() / 2f, getHeight() / 2f);
         setTransform(matrix);
     }
 
@@ -269,8 +277,12 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
             if (!scanning || busy || current == null) { image.close(); return; }
             busy = true;
         }
-        current.process(InputImage.fromMediaImage(image, sensorOrientation))
+        current.process(InputImage.fromMediaImage(image, (sensorOrientation - display + 360) % 360))
             .addOnSuccessListener(codes -> {
+                if (seen.size() > 200) {
+                    long old = SystemClock.elapsedRealtime() - 1500;
+                    seen.values().removeIf(when -> when < old);
+                }
                 for (Barcode code : codes) {
                     String value = code.getRawValue();
                     if (value == null || !scanning) continue;

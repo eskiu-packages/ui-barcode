@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Two codes in front of the camera at once are one call each; every frame reported both again.
+- macOS and iOS: a session that fails is `ScanUnavailable`; on a Mac an unplugged camera changes to
+  another one, or is `ScanUnavailable` until one is plugged in.
+- Android: the preview is upright with the device on its side, and on tablets.
+- Codes seen are forgotten after a while; their list grew for as long as it scanned.
 
 ## [0.1.7] - 2026-12-25
 

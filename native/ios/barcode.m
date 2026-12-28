@@ -18,9 +18,24 @@ static NSDictionary<NSString *, AVMetadataObjectType> *formatTypes(void) {
     return types;
 }
 
+// The back camera, or the one there is.
+static AVCaptureDevice *scanCamera(void) {
+    return [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
+                                              mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionBack]
+        ?: [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+}
+
 // barcode_supported: a camera the scanner can open (a simulator has none).
-int barcode_native_supported(void) {
-    return [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo] != nil;
+int barcode_native_supported(void) { return scanCamera() != nil; }
+
+// Codes not seen for a while are forgotten, so the map does not grow for as long as it scans.
+static void forgetOld(NSMutableDictionary<NSString *, NSNumber *> *seen) {
+    if (seen.count <= 200) return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    [seen removeObjectsForKeys:[seen keysOfEntriesPassingTest:^BOOL(NSString *code, NSNumber *last, BOOL *stop) {
+        (void)code; (void)stop;
+        return now - last.doubleValue >= 1.5;
+    }].allObjects];
 }
 
 @interface EskiuBarcodeView : UIView <AVCaptureMetadataOutputObjectsDelegate>
@@ -70,8 +85,7 @@ static dispatch_queue_t sessionQueue(void) {
 
 - (void)start {
     [self stop];
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
-                                                                 mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionBack];
+    AVCaptureDevice *device = scanCamera();
     AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:nil] : nil;
     if (!input) { self.emit(@"unavailable", @""); return; }
     AVCaptureSession *session = [AVCaptureSession new];
@@ -82,6 +96,8 @@ static dispatch_queue_t sessionQueue(void) {
     [output setMetadataObjectsDelegate:self queue:dispatch_get_main_queue()];
     self.session = session;
     self.output = output;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cameraFailed:)
+                                               name:AVCaptureSessionRuntimeErrorNotification object:session];
     output.metadataObjectTypes = self.scanning ? [self wantedTypes] : @[];
     AVCaptureVideoPreviewLayer *preview = (AVCaptureVideoPreviewLayer *)self.layer;
     preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
@@ -93,13 +109,26 @@ static dispatch_queue_t sessionQueue(void) {
     AVCaptureSession *session = self.session;
     self.session = nil;
     self.output = nil;
+    if (session) [NSNotificationCenter.defaultCenter removeObserver:self name:AVCaptureSessionRuntimeErrorNotification object:session];
     if (session) dispatch_async(sessionQueue(), ^{ [session stopRunning]; });
+}
+
+// The system's media service ended (the session starts again), or the camera failed.
+- (void)cameraFailed:(NSNotification *)note {
+    AVCaptureSession *session = note.object;
+    NSError *error = note.userInfo[AVCaptureSessionErrorKey];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.session || session != self.session) return;
+        if (error.code == AVErrorMediaServicesWereReset) { [self start]; return; }
+        [self stop];
+        self.emit(@"unavailable", @"");
+    });
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window) { [self stop]; return; }
-    if (![AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo]) { self.emit(@"unavailable", @""); return; }
+    if (!scanCamera()) { self.emit(@"unavailable", @""); return; }
     AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
     if (status == AVAuthorizationStatusAuthorized) { [self start]; return; }
     if (status != AVAuthorizationStatusNotDetermined) { self.emit(@"denied", @""); return; }
@@ -118,6 +147,7 @@ static dispatch_queue_t sessionQueue(void) {
 - (void)captureOutput:(AVCaptureOutput *)output didOutputMetadataObjects:(NSArray<__kindof AVMetadataObject *> *)objects
        fromConnection:(AVCaptureConnection *)connection {
     if (!self.scanning) return;
+    forgetOld(self.seen);
     for (AVMetadataObject *object in objects) {
         if (![object isKindOfClass:AVMetadataMachineReadableCodeObject.class]) continue;
         NSString *value = ((AVMetadataMachineReadableCodeObject *)object).stringValue;
