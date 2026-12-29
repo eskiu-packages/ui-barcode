@@ -27,7 +27,13 @@ void Scan() {
 hands each code it reads to `on_code` while `scanning`: the same code again only after a
 second and a half, so a code held in front of the camera is one call. `formats` is a comma
 separated list of `qr`, `aztec`, `datamatrix`, `pdf417`, `ean13`, `ean8`, `upca`, `upce`,
-`code128`, `code39`, `code93`, `itf`, `codabar`, or `"all"`.
+`code128`, `code39`, `code93`, `itf`, `codabar`, or `"all"`. A UPC-A code comes as `upca` with its 12
+digits, or as `ean13` (13, with a 0 in front) when only `ean13` was asked for.
+
+The camera stays on while the scanner is mounted, also with `scanning` false, so the preview
+does not go dark between codes: take the scanner out of the tree to turn it off. After
+`ScanDenied` or `ScanUnavailable` a mounted scanner starts by itself once the camera is allowed
+or plugged in.
 
 `Barcode` has a `status` (`ScanCode`, `ScanDenied`, `ScanUnavailable`), the `format` read and
 the `value`, borrowed for the call. On `ScanDenied`, `ui_open_settings()` takes the user to

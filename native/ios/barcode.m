@@ -4,16 +4,16 @@
 #import "ui_native.h"
 
 // The format names of src/barcode.esk and their AVFoundation types.
-static NSDictionary<NSString *, AVMetadataObjectType> *formatTypes(void) {
+static NSDictionary<NSString *, NSArray<AVMetadataObjectType> *> *formatTypes(void) {
     static NSDictionary *types;
     if (types) return types;
-    NSMutableDictionary *all = [@{@"qr": AVMetadataObjectTypeQRCode, @"aztec": AVMetadataObjectTypeAztecCode,
-        @"datamatrix": AVMetadataObjectTypeDataMatrixCode, @"pdf417": AVMetadataObjectTypePDF417Code,
-        @"ean13": AVMetadataObjectTypeEAN13Code, @"ean8": AVMetadataObjectTypeEAN8Code,
-        @"upce": AVMetadataObjectTypeUPCECode, @"code128": AVMetadataObjectTypeCode128Code,
-        @"code39": AVMetadataObjectTypeCode39Code, @"code93": AVMetadataObjectTypeCode93Code,
-        @"itf": AVMetadataObjectTypeITF14Code} mutableCopy];
-    if (@available(iOS 15.4, *)) all[@"codabar"] = AVMetadataObjectTypeCodabarCode;
+    NSMutableDictionary *all = [@{@"qr": @[AVMetadataObjectTypeQRCode], @"aztec": @[AVMetadataObjectTypeAztecCode],
+        @"datamatrix": @[AVMetadataObjectTypeDataMatrixCode], @"pdf417": @[AVMetadataObjectTypePDF417Code],
+        @"ean13": @[AVMetadataObjectTypeEAN13Code], @"ean8": @[AVMetadataObjectTypeEAN8Code],
+        @"upce": @[AVMetadataObjectTypeUPCECode], @"code128": @[AVMetadataObjectTypeCode128Code],
+        @"code39": @[AVMetadataObjectTypeCode39Code], @"code93": @[AVMetadataObjectTypeCode93Code],
+        @"itf": @[AVMetadataObjectTypeITF14Code, AVMetadataObjectTypeInterleaved2of5Code]} mutableCopy];
+    if (@available(iOS 15.4, *)) all[@"codabar"] = @[AVMetadataObjectTypeCodabarCode];
     types = all;
     return types;
 }
@@ -73,8 +73,7 @@ static dispatch_queue_t sessionQueue(void) {
     BOOL all = self.formats.length == 0 || [self.formats isEqualToString:@"all"];
     for (NSString *name in formatTypes()) {
         if (!all && ![self wants:name]) continue;
-        AVMetadataObjectType type = formatTypes()[name];
-        if ([available containsObject:type]) [types addObject:type];
+        for (AVMetadataObjectType type in formatTypes()[name]) if ([available containsObject:type]) [types addObject:type];
     }
     // UPC-A reads as an EAN-13 with a leading 0.
     if (!all && [self wants:@"upca"] &&
@@ -125,9 +124,18 @@ static dispatch_queue_t sessionQueue(void) {
     });
 }
 
+// Back in front: the user may have allowed the camera meanwhile.
+- (void)appCame:(NSNotification *)note {
+    (void)note;
+    if (self.window && !self.session &&
+        [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo] == AVAuthorizationStatusAuthorized) [self start];
+}
+
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
     if (!self.window) { [self stop]; return; }
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appCame:) name:UIApplicationDidBecomeActiveNotification object:nil];
     if (!scanCamera()) { self.emit(@"unavailable", @""); return; }
     AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
     if (status == AVAuthorizationStatusAuthorized) { [self start]; return; }
@@ -152,10 +160,11 @@ static dispatch_queue_t sessionQueue(void) {
         if (![object isKindOfClass:AVMetadataMachineReadableCodeObject.class]) continue;
         NSString *value = ((AVMetadataMachineReadableCodeObject *)object).stringValue;
         if (!value) continue;
-        NSString *format = [formatTypes() allKeysForObject:object.type].firstObject ?: @"unknown";
-        // An EAN-13 starting with 0 is a UPC-A when that is what was asked for.
+        NSString *format = @"unknown";
+        for (NSString *name in formatTypes()) if ([formatTypes()[name] containsObject:object.type]) format = name;
+        // An EAN-13 starting with 0 is a UPC-A, unless only EAN-13 was asked for.
         if ([format isEqualToString:@"ean13"] && [value hasPrefix:@"0"] &&
-            [self wants:@"upca"]) {
+            ([self wants:@"upca"] || [self.formats isEqualToString:@"all"])) {
             format = @"upca";
             value = [value substringFromIndex:1];
         } else if ([format isEqualToString:@"ean13"] && [self wants:@"upca"] && ![self wants:@"ean13"]) continue;

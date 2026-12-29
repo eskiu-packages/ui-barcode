@@ -86,7 +86,7 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
                 if (name.equals("scanning")) scanner.scanning = !value.equals("0");
                 else if (name.equals("formats")) {
                     String next = value.isEmpty() ? "all" : value;
-                    if (!next.equals(scanner.formats)) { scanner.formats = next; if (scanner.scanner != null) scanner.makeScanner(); }
+                    if (!next.equals(scanner.formats)) { scanner.formats = next; if (scanner.isAttachedToWindow()) scanner.makeScanner(); }
                 }
             }
         });
@@ -101,16 +101,17 @@ public final class BarcodeView extends TextureView implements TextureView.Surfac
 
     private void makeScanner() {
         if (scanner != null) scanner.close();
+        scanner = null;
         int first = 0;
         int[] more = new int[0];
         if (!formats.equals("all")) {
             java.util.ArrayList<Integer> list = new java.util.ArrayList<>();
             for (String name : formats.split(",")) { Integer f = FORMATS.get(name.trim()); if (f != null) list.add(f); }
-            if (!list.isEmpty()) {
-                first = list.get(0);
-                more = new int[list.size() - 1];
-                for (int i = 1; i < list.size(); i++) more[i - 1] = list.get(i);
-            }
+            // No format it knows: nothing to read, as on the other platforms.
+            if (list.isEmpty()) return;
+            first = list.get(0);
+            more = new int[list.size() - 1];
+            for (int i = 1; i < list.size(); i++) more[i - 1] = list.get(i);
         }
         BarcodeScannerOptions options = first == 0 ? new BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS).build()
             : new BarcodeScannerOptions.Builder().setBarcodeFormats(first, more).build();

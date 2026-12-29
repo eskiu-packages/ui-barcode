@@ -33,7 +33,7 @@ static BOOL wants(NSString *formats, NSString *name) {
 
 // The codes of `formats` in an image, each "FORMAT VALUE".
 static NSArray<NSString *> *readCodes(VNImageRequestHandler *image, NSString *formats) {
-    BOOL all = formats.length == 0 || [formats isEqualToString:@"all"], upca = wants(formats, @"upca");
+    BOOL all = formats.length == 0 || [formats isEqualToString:@"all"], upca = all || wants(formats, @"upca");
     NSMutableArray<VNBarcodeSymbology> *symbologies = [NSMutableArray new];
     // UPC-A reads as an EAN-13 with a leading 0.
     for (NSString *name in formatTypes())
@@ -50,7 +50,7 @@ static NSArray<NSString *> *readCodes(VNImageRequestHandler *image, NSString *fo
         for (NSString *name in formatTypes()) if ([formatTypes()[name] containsObject:found.symbology]) format = name;
         if (upca && [format isEqualToString:@"ean13"]) {
             if ([value hasPrefix:@"0"]) { format = @"upca"; value = [value substringFromIndex:1]; }
-            else if (!wants(formats, @"ean13")) continue;
+            else if (!all && !wants(formats, @"ean13")) continue;
         }
         NSString *code = [NSString stringWithFormat:@"%@ %@", format, value];
         if (![codes containsObject:code]) [codes addObject:code];
@@ -115,6 +115,7 @@ static void forgetOld(NSMutableDictionary<NSString *, NSNumber *> *seen) {
         [center addObserver:self selector:@selector(cameraFailed:) name:AVCaptureSessionRuntimeErrorNotification object:nil];
         [center addObserver:self selector:@selector(cameraGone:) name:AVCaptureDeviceWasDisconnectedNotification object:nil];
         [center addObserver:self selector:@selector(cameraCame:) name:AVCaptureDeviceWasConnectedNotification object:nil];
+        [center addObserver:self selector:@selector(appCame:) name:NSApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
@@ -143,6 +144,13 @@ static void forgetOld(NSMutableDictionary<NSString *, NSNumber *> *seen) {
 - (void)cameraCame:(NSNotification *)note {
     (void)note;
     dispatch_async(dispatch_get_main_queue(), ^{ if (self.window && !self.session) [self open]; });
+}
+
+// Back in front: the user may have allowed the camera meanwhile.
+- (void)appCame:(NSNotification *)note {
+    (void)note;
+    if (self.window && !self.session &&
+        [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo] == AVAuthorizationStatusAuthorized) [self start];
 }
 
 - (void)start {

@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- iOS: Interleaved 2 of 5 is read, and UPC-A is reported as `upca` when all formats are asked for
+  (macOS too).
+- iOS and macOS: the scanner tries again when the app becomes active, and the web one when a camera
+  is plugged in or allowed.
+- Android: a list with only unknown formats reads none; it read all of them.
 - Two codes in front of the camera at once are one call each; every frame reported both again.
 - macOS and iOS: a session that fails is `ScanUnavailable`; on a Mac an unplugged camera changes to
   another one, or is `ScanUnavailable` until one is plugged in.

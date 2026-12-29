@@ -14,7 +14,7 @@ export function setup(ui) {
       video.muted = true;
       video.playsInline = true;
       Object.assign(video.style, {width: '100%', height: '100%', objectFit: 'cover', background: '#000'});
-      let stream = null, timer = 0, detector = null, scanning = true, formats = 'all', disposed = false;
+      let stream = null, timer = 0, detector = null, scanning = true, formats = 'all', disposed = false, stopWaiting = null;
       const seen = new Map();   // when each code was last seen
       const makeDetector = () => {
         const wanted = formats === 'all' ? Object.values(names) : formats.split(',').map(f => names[f.trim()]).filter(Boolean);
@@ -44,10 +44,23 @@ export function setup(ui) {
         known.catch(() => []).then(list => {
           if (disposed) return;
           if (!detector || !list || list.length === 0) { emit('unavailable', ''); return; }
-          return navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}}).then(s => {
-            if (disposed) { s.getTracks().forEach(track => track.stop()); return; }
-            stream = s; video.srcObject = s; timer = setInterval(scan, 200);
-          }, error => emit(error && error.name === 'NotAllowedError' ? 'denied' : 'unavailable', ''));
+          let asking = false;
+          const open = () => {
+            if (disposed || stream || asking) return;
+            asking = true;
+            navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}}).then(s => {
+              asking = false;
+              if (disposed) { s.getTracks().forEach(track => track.stop()); return; }
+              stream = s; video.srcObject = s; timer = setInterval(scan, 200);
+            }, error => { asking = false; emit(error && error.name === 'NotAllowedError' ? 'denied' : 'unavailable', ''); });
+          };
+          open();
+          // Allowed later in the browser's settings, or a camera plugged in: try again.
+          navigator.mediaDevices.addEventListener('devicechange', open);
+          stopWaiting = () => navigator.mediaDevices.removeEventListener('devicechange', open);
+          if (navigator.permissions) navigator.permissions.query({name: 'camera'}).then(status => {
+            status.onchange = () => { if (status.state === 'granted') open(); };
+          }, () => {});
         });
       }
       return {
@@ -61,6 +74,7 @@ export function setup(ui) {
         },
         dispose() {
           disposed = true;
+          if (stopWaiting) stopWaiting();
           clearInterval(timer);
           if (stream) stream.getTracks().forEach(track => track.stop());
         },

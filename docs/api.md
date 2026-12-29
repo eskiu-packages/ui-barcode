@@ -92,6 +92,6 @@ void BarcodeScanner(Style style, string formats, bool scanning, escaping fn(Barc
 ```
 
 The back camera (a Mac's default one), live, filling the box the layout gives it (cropped to it), reading the
-codes of `formats` while `scanning`. `on_code` gets each code read (the same code again only
+codes of `formats` while `scanning` (the camera itself stays on until it unmounts). `on_code` gets each code read (the same code again only
 after a second and a half), or ScanDenied / ScanUnavailable when the camera cannot be shown.
 The first one mounted asks for the camera permission.
